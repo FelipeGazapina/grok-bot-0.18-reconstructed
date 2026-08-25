@@ -35,6 +35,14 @@ test("default packaging keeps the polished checksum-pinned renderer", async () =
   assert.match(source, /await buildFidelityReconstructedAsar\(\)/);
 });
 
+test("standalone verification accepts only provenance-recorded renderer extensions", async () => {
+  const source = await readFile(path.join(repoRoot, "scripts", "verify.mjs"), "utf8");
+  assert.match(source, /import \{ verifyChecksumPinnedRendererPackage \} from "\.\/lib\/macos-package-verification\.mjs"/);
+  assert.match(source, /await verifyChecksumPinnedRendererPackage\(\{/);
+  assert.match(source, /sourceRendererRoot: path\.join\(sourceAppDir, "dist", "renderer"\)/);
+  assert.match(source, /provenancePath: rendererProvenancePath/);
+});
+
 test("Router settings use the trusted backend and display recorded inference usage", async () => {
   const rendererPatch = await readFile(path.join(repoRoot, "scripts", "lib", "router-renderer-patch.mjs"), "utf8");
   const preload = await readFile(path.join(repoRoot, "source", "electron-preload", "preload.ts"), "utf8");

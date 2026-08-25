@@ -14,6 +14,7 @@ import {
   NATIVE_OBSERVATION_SCHEMA_VERSION,
   assertNativeObservationReport,
 } from "./lib/native-observation-report.mjs";
+import { verifyChecksumPinnedRendererPackage } from "./lib/macos-package-verification.mjs";
 import { SYSTEM_TOOLS } from "./lib/system-tools.mjs";
 
 export const REQUIRED_PACKAGED_ARTIFACTS = Object.freeze([
@@ -26,8 +27,8 @@ export const REQUIRED_PACKAGED_ARTIFACTS = Object.freeze([
   "dist/node-agent-coordinator/main.cjs",
   "dist/host/host-main.cjs",
   "dist/local-exec-daemon/main.cjs",
+  "dist/reconstruction-build.json",
   "dist/renderer/index.html",
-  "dist/renderer/renderer-source-provenance.json"
 ]);
 
 export const PRODUCTION_ENTRYPOINTS = Object.freeze({
@@ -334,7 +335,14 @@ function artifactProvenance(manifest, role, artifact) {
   };
 }
 
-export async function verifyEntrypointGraph({ readArtifact, immutableRoot, sourceRoot, provenanceManifest }) {
+export async function verifyEntrypointGraph({
+  readArtifact,
+  immutableRoot,
+  sourceRoot,
+  provenanceManifest,
+  archivePath,
+  verifyArtifactRenderer = verifyChecksumPinnedRendererPackage,
+}) {
   const diagnostics = [];
   let manifest = provenanceManifest;
   if (manifest == null) {
@@ -366,6 +374,39 @@ export async function verifyEntrypointGraph({ readArtifact, immutableRoot, sourc
         continue;
       }
       const provenance = artifactProvenance(manifest, role, rendererArtifact);
+      if (provenance.mode === "checksum-pinned-artifact-runtime") {
+        const rendererComposition = manifest?.runtimeComposition?.find?.((entry) => entry?.runtime === "renderer");
+        if (typeof archivePath !== "string" || archivePath.length === 0 || immutableRoot == null || typeof rendererComposition?.provenance !== "string") {
+          diagnostics.push({
+            check: "entrypoint:renderer",
+            status: "fail",
+            detail: `${rendererArtifact}: checksum-pinned renderer verification requires its packaged ASAR, hydrated immutable runtime, and declared provenance`,
+          });
+          continue;
+        }
+        try {
+          const acceptance = await verifyArtifactRenderer({
+            archivePath,
+            sourceRendererRoot: path.join(immutableRoot, "dist", "renderer"),
+            provenancePath: rendererComposition.provenance,
+          });
+          const extensionDetail = acceptance.extension == null
+            ? "without renderer extensions"
+            : `with ${acceptance.extension.chunks.length} provenance-recorded renderer extension chunks`;
+          diagnostics.push({
+            check: "entrypoint:renderer",
+            status: "pass",
+            detail: `Renderer index resolves checksum-pinned script ${rendererArtifact}; verified ${acceptance.fileCount} files ${extensionDetail}`,
+          });
+        } catch (error) {
+          diagnostics.push({
+            check: "entrypoint:renderer",
+            status: "fail",
+            detail: `${rendererArtifact}: checksum-pinned renderer verification failed: ${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
+        continue;
+      }
       let rendererRuntimeProvenance = null;
       try { rendererRuntimeProvenance = JSON.parse((await readArtifact("dist/renderer/renderer-source-provenance.json")).toString("utf8")); }
       catch {}
@@ -478,9 +519,20 @@ export async function openPackagedPayload(input) {
 
 export async function inspectPackagedArtifacts(payload) {
   const listing = new Set(await payload.list());
-  const diagnostics = REQUIRED_PACKAGED_ARTIFACTS.map((required) => listing.has(required)
+  let buildManifest = null;
+  try { buildManifest = JSON.parse((await payload.read("dist/reconstruction-build.json")).toString("utf8")); }
+  catch {}
+  const rendererProvenance = buildManifest?.runtimeComposition?.find?.((entry) => entry?.runtime === "renderer")?.provenance;
+  const requiredArtifacts = [
+    ...REQUIRED_PACKAGED_ARTIFACTS,
+    ...(typeof rendererProvenance === "string" ? [rendererProvenance] : []),
+  ];
+  const diagnostics = requiredArtifacts.map((required) => listing.has(required)
     ? { check: `artifact:${required}`, status: "pass", detail: "present" }
     : { check: `artifact:${required}`, status: "fail", detail: `Missing required packaged artifact ${required}` });
+  if (typeof rendererProvenance !== "string") {
+    diagnostics.push({ check: "artifact:renderer-provenance", status: "fail", detail: "Build manifest does not declare renderer provenance" });
+  }
   try {
     const packageJson = JSON.parse((await payload.read("package.json")).toString("utf8"));
     diagnostics.push(packageJson.main === PRODUCTION_ENTRYPOINTS.main
@@ -655,7 +707,12 @@ export async function runNativeE2E(options) {
   try { payload = await openPackagedPayload(payloadPath); }
   catch (error) { return makeNativeE2EReport({ generatedAt, options, payloadPath, targetRealpath, status: "prerequisite", diagnostics: [{ check: "package:open", status: "fail", detail: error instanceof Error ? error.message : String(error) }], runtime: null }); }
   diagnostics.push(...await inspectPackagedArtifacts(payload));
-  diagnostics.push(...await verifyEntrypointGraph({ readArtifact: payload.read, immutableRoot: path.resolve("src/app"), sourceRoot: path.resolve("source") }));
+  diagnostics.push(...await verifyEntrypointGraph({
+    readArtifact: payload.read,
+    immutableRoot: path.resolve("src/app"),
+    sourceRoot: path.resolve("source"),
+    archivePath: payload.kind === "asar" ? payload.location : null,
+  }));
   const structuralFailed = diagnostics.some((item) => item.status === "fail");
   const productionLaunchRequested = !options.structuralOnly && options.appPath.endsWith(".app");
   if (productionLaunchRequested && structuralFailed) {
