@@ -10,6 +10,7 @@ import type { RecreateResult } from "./box-recreate-commands.js";
 import type { SandRemoteHostConnector } from "./box-host-connector.js";
 import { resolveDockerExecutable } from "./docker-cli-runtime.js";
 import type { GatewayConnection } from "./gateway-descriptor-cache.js";
+import { createLocalDockerProvisioner } from "./local-docker-provisioning.js";
 
 export const LOCAL_DOCKER_BOX_IMAGE = "public.ecr.aws/k0i0n2g5/cursorenvironments/universal:sand-box-latest";
 export const LOCAL_DOCKER_BOX_CONTAINER = "grok-bot-local-vm";
@@ -169,7 +170,7 @@ async function localAuthMountArguments(): Promise<string[]> {
   return mounts;
 }
 
-async function ensureLocalDockerBox(settingsPath: string, inferenceCredential?: InferenceCredential): Promise<GatewayConnection> {
+async function ensureLocalDockerBoxUnserialized(settingsPath: string, inferenceCredential?: InferenceCredential): Promise<GatewayConnection> {
   const token = await readOrCreateToken(settingsPath);
   const hostBundle = await stageCurrentHostBundle(settingsPath);
   const inferenceFile = inferenceCredential == null ? undefined : await persistInferenceCredential(settingsPath, inferenceCredential);
@@ -221,6 +222,8 @@ async function ensureLocalDockerBox(settingsPath: string, inferenceCredential?: 
   }
   throw new Error("Local Docker VM did not expose its gateway within three minutes.");
 }
+
+const ensureLocalDockerBox = createLocalDockerProvisioner(ensureLocalDockerBoxUnserialized);
 
 export async function startLocalDockerBox(settingsPath: string): Promise<GatewayConnection> {
   return await ensureLocalDockerBox(settingsPath);
