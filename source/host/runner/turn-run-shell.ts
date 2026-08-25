@@ -456,6 +456,34 @@ export interface TurnRunShellHost {
   onRunUnwind?(): void;
 }
 
+export async function recoverTurnTranscript(
+  host: Pick<
+    TurnSettleHost,
+    "transcriptMirror" | "getTranscriptId" | "getBlobStore"
+  >,
+  context: unknown,
+  checkpoint: TurnCheckpoint,
+  transcriptPersistenceEnabled: boolean,
+): Promise<void> {
+  const transcriptMirror = host.transcriptMirror;
+  if (transcriptPersistenceEnabled) {
+    await transcriptMirror?.recover(
+      context,
+      host.getTranscriptId(),
+      checkpoint,
+      host.getBlobStore(),
+    );
+    return;
+  }
+
+  await transcriptMirror?.skipCheckpoint(
+    context,
+    host.getTranscriptId(),
+    checkpoint,
+    host.getBlobStore(),
+  );
+}
+
 interface ActiveRun {
   readonly controller: AbortController;
   readonly generation: number;
@@ -613,8 +641,9 @@ export function createTurnRunShell(host: TurnRunShellHost) {
 
     const memoryStore = host.memoryStore?.();
     const episodeProgress = host.episodeProgress?.();
+    const settleHost = host.createSettleHost();
     const settle = createTurnSettle(
-      host.createSettleHost(),
+      settleHost,
       {
         conversationId: host.getConversationId(),
         profilePromptSnapshots: host.profilePromptSnapshots(),
@@ -701,6 +730,12 @@ export function createTurnRunShell(host: TurnRunShellHost) {
         context,
       );
       settle.noteBaseState(
+        prepared.baseState,
+        prepared.transcriptPersistenceEnabled,
+      );
+      await recoverTurnTranscript(
+        settleHost,
+        context,
         prepared.baseState,
         prepared.transcriptPersistenceEnabled,
       );

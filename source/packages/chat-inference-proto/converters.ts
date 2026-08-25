@@ -192,7 +192,7 @@ function agentToolToProto(tool: Loose): InferenceAgentTool {
   const proto = new InferenceAgentTool({
     name: tool.name,
     description: tool.description,
-    parameters: Struct.fromJsonString(JSON.stringify(tool.parameters)),
+    parameters: Struct.fromJsonString(JSON.stringify(tool.parameters ?? {})),
   });
   if (tool.customToolFormat) proto.customToolFormat = new InferenceCustomToolFormat(tool.customToolFormat);
   return proto;

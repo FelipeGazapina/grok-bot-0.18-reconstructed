@@ -16,7 +16,7 @@ export interface BackendDetail {
   additionalInfo?: { rateLimitReason?: string; nextResetAt?: string };
 }
 export interface BackendConnectError extends Error {
-  findDetails(type?: unknown): Array<{ details?: BackendDetail }>;
+  findDetails(type: typeof ErrorDetails): readonly ErrorDetailsMessage[];
   code?: number;
 }
 function isConnectError(value: unknown): value is BackendConnectError {
@@ -24,6 +24,13 @@ function isConnectError(value: unknown): value is BackendConnectError {
     value instanceof Error &&
     typeof (value as Partial<BackendConnectError>).findDetails === "function"
   );
+}
+function connectErrorDetails(error: BackendConnectError): readonly ErrorDetailsMessage[] {
+  try { return error.findDetails(ErrorDetails); }
+  catch { return []; }
+}
+function backendDetail(error: BackendConnectError | null): BackendDetail | undefined {
+  return error == null ? undefined : connectErrorDetails(error)[0]?.details as BackendDetail | undefined;
 }
 export function walkForBackendConnectError(
   error: unknown,
@@ -34,7 +41,7 @@ export function walkForBackendConnectError(
     return null;
   seen.add(error);
   if (isConnectError(error)) {
-    if (error.findDetails().length > 0) return error;
+    if (connectErrorDetails(error).length > 0) return error;
     first.value ??= error;
   }
   const cause = (error as { cause?: unknown }).cause,
@@ -57,7 +64,7 @@ export function findBackendConnectError(
   return detailed ?? (requireDetails ? null : first.value);
 }
 export function getBackendErrorDetailMessage(error: unknown): string | null {
-  const detail = findBackendConnectError(error)?.findDetails()[0]?.details,
+  const detail = backendDetail(findBackendConnectError(error)),
     title = detail?.title?.trim(),
     message = detail?.detail?.trim();
   return !title
@@ -178,7 +185,7 @@ export function mapErrorDetailButtons(
 export function describeAgentRunError(error: unknown): Record<string, unknown> {
   const formatted =
       error instanceof Error ? formatAgentRunError(error) : String(error),
-    detail = findBackendConnectError(error)?.findDetails()[0]?.details,
+    detail = backendDetail(findBackendConnectError(error)),
     title = detail?.title?.trim() ?? "",
     actions = mapErrorDetailButtons(detail?.buttons);
   let shown = title ? (detail?.detail?.trim() ?? "") : formatted;
@@ -194,3 +201,4 @@ export function describeAgentRunError(error: unknown): Record<string, unknown> {
     ...(actions.length ? { actions } : {}),
   };
 }
+import { ErrorDetails, type ErrorDetails as ErrorDetailsMessage } from "../../../packages/proto/generated/aiserver/v1/utils_pb.js";

@@ -14,7 +14,8 @@ import { SummarizationOrchestrator } from "./summarization-orchestrator.js";
 import { estimateTokenCount } from "./self-summary/token-estimate.js";
 import { drainPendingWritesOnRunStreamError } from "./abort-drain.js";
 import { buildRunStreamStateHandleOptions, shouldTrackAgentTypeChange, createRunStreamStateUpdateWithFlush } from "./run-stream-lifecycle.js";
-import { conversationGroupIdKey, conversationIdKey, bubbleRetryableTaskErrorsKey } from "./utils/request-id.js";
+import { conversationGroupIdKey, bubbleRetryableTaskErrorsKey } from "./utils/request-id.js";
+import { withConversationIdContext } from "./utils/conversation-context.js";
 import { normalizeAnysphereAgentConfig } from "./agent-config-runtime.js";
 import { AbstractUserMessageActionHandler } from "./actions/user-message-action/abstract-user-message-action-handler.js";
 import { UserMessageActionHandler } from "./actions/user-message-action/user-message-action-handler.js";
@@ -85,7 +86,7 @@ export class AnysphereAgent {
     using span = createSpan(parentCtx.withName("runStream"));
     let ctx = withLogAttributes(span.ctx, { action: action.action?.case, modelName: this.config.modelId, ...(this.config.canonicalModelName === undefined ? {} : { canonicalModelName: this.config.canonicalModelName }) });
     if (this.config.conversationGroupId !== undefined) ctx = ctx.with(conversationGroupIdKey, this.config.conversationGroupId);
-    if (this.config.conversationId !== undefined) ctx = ctx.with(conversationIdKey, this.config.conversationId);
+    if (this.config.conversationId !== undefined) ctx = withConversationIdContext(ctx, this.config.conversationId);
     if (this.config.isBackground === true) ctx = ctx.with(bubbleRetryableTaskErrorsKey, true);
     const baseExecutor = new RedactedPromptToolExecutor(this.promptSession.getExecutor(), PrivacyMode.UNSPECIFIED);
     let rootPromptImagePresence: Any;
