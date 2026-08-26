@@ -793,12 +793,7 @@ export function buildAgentForRun(
   };
 }
 
-export type TurnCloudAgentTool = {
-  readonly id: string;
-  readonly name: string;
-  readonly description: string;
-  readonly execute: (...args: readonly unknown[]) => Promise<unknown>;
-};
+export type TurnCloudAgentTool = TurnTool;
 export type TurnCloudAgentReviewAction = NonNullable<
   CloudAgentToolDeps["reviewAction"]
 >;

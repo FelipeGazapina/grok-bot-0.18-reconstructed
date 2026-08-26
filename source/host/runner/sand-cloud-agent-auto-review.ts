@@ -87,15 +87,15 @@ export function describeSandCloudAgentReviewImages(
 export function buildSandCloudAgentReviewTarget(
   args: {
     readonly action: string;
-    readonly prompt?: string;
-    readonly repo_url?: string;
-    readonly starting_ref?: string;
-    readonly model?: string;
+    readonly prompt?: string | undefined;
+    readonly repo_url?: string | undefined;
+    readonly starting_ref?: string | undefined;
+    readonly model?: string | undefined;
     readonly model_params?: unknown;
-    readonly title?: string;
+    readonly title?: string | undefined;
     readonly environment?: unknown;
-    readonly agent_id?: string;
-    readonly interrupt?: boolean;
+    readonly agent_id?: string | undefined;
+    readonly interrupt?: boolean | undefined;
   },
   images: readonly CloudAgentReviewImage[] = [],
 ): CloudAgentReviewTarget | undefined {

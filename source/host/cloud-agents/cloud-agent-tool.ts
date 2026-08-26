@@ -1,9 +1,67 @@
+import { z } from "zod";
+
+import { posixPathFromFileUrl } from "../../shared/node/paths.js";
 import { sandQuietWorkOriginKey } from "../sand-quiet-work-origin.js";
+import { defineCommunicateTool } from "../runner/tools/communicate-tool.js";
 import { loadCloudAgentImages, type CloudAgentImage } from "./cloud-agent-images.js"; import { dumpCloudAgentTranscript } from "./cloud-agent-transcript-dump.js";
 export class SandCloudAgentToolInputError extends Error { constructor(message: string) { super(message); this.name = "SandCloudAgentToolInputError"; } }
 export const CANCELLED_BEFORE_CLOUD_AGENT_CALL = "The cloud agent action was cancelled."; export const DESTRUCTIVE_ACTIONS = new Set(["cancel", "archive", "unarchive", "delete"]); export const REVIEW_GATED_ACTIONS = new Set(["launch", "reply", "rename", "cancel", "archive", "unarchive", "delete"]); export { sandQuietWorkOriginKey };
-export type CloudAgentEnvironment = { type: "cloud" } | { type: "pool"; name?: string; team_id?: number } | { type: "machine"; name: string; team_id?: number } | { type: "environment"; id?: string; name?: string };
-export interface CloudAgentToolArgs { action: "launch" | "list" | "models" | "get" | "dump" | "watch" | "reply" | "rename" | "cancel" | "archive" | "unarchive" | "delete" | "list_artifacts"; prompt?: string; images?: readonly { url: string }[]; repo_url?: string; starting_ref?: string; model?: string; model_params?: Record<string, string>; title?: string; environment?: CloudAgentEnvironment; interrupt?: boolean; agent_id?: string; scope?: "launched" | "all"; include_archived?: boolean; limit?: number; confirm?: boolean }
+export const cloudAgentEnvironment = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("cloud") }),
+  z.object({
+    type: z.literal("pool"),
+    name: z.string().trim().min(1).optional(),
+    team_id: z.number().int().positive().optional(),
+  }),
+  z.object({
+    type: z.literal("machine"),
+    name: z.string().trim().min(1),
+    team_id: z.number().int().positive().optional(),
+  }),
+  z.object({
+    type: z.literal("environment"),
+    id: z.string().trim().min(1).optional(),
+    name: z.string().trim().min(1).optional(),
+  }),
+]).describe(
+  "Optional launch environment: cloud for a Cursor-managed VM, pool for a self-hosted worker pool, machine for one named private worker, or environment for a saved Cloud Agents environment.",
+);
+
+export const cloudAgentParameters = z.object({
+  action: z.enum([
+    "launch", "list", "models", "get", "dump", "watch", "reply",
+    "rename", "cancel", "archive", "unarchive", "delete", "list_artifacts",
+  ]).describe("Cloud-agent operation to perform."),
+  prompt: z.string().trim().optional().describe("Instruction text. Required for launch and reply."),
+  images: z.array(z.object({
+    url: z.string().trim().min(1).describe("Absolute file:// URL of an image."),
+  })).optional().describe("Optional images for launch or reply."),
+  repo_url: z.string().trim().optional().describe("GitHub repository URL. Required for launch unless a saved environment supplies its repositories."),
+  starting_ref: z.string().trim().optional().describe("Optional branch or commit for launch."),
+  model: z.string().trim().optional().describe("Optional model override explicitly requested by the user."),
+  model_params: z.record(z.string(), z.string()).optional().describe("Optional model parameter map; requires model."),
+  title: z.string().trim().optional().describe("Optional launch title; required for rename."),
+  environment: cloudAgentEnvironment.optional().describe("Optional launch environment."),
+  interrupt: z.boolean().optional().describe("For reply, interrupt an active run instead of queueing the follow-up."),
+  agent_id: z.string().trim().optional().describe("Cloud agent id (bc-...)."),
+  scope: z.enum(["launched", "all"]).optional().describe("For list, choose agents launched in this session or all account agents."),
+  include_archived: z.boolean().optional().describe("For list, include archived agents."),
+  limit: z.number().int().positive().optional().describe("For list, maximum agents to return."),
+  confirm: z.boolean().optional().describe("Must be true after user confirmation for destructive actions."),
+}).superRefine((value, ctx) => {
+  for (const [index, image] of (value.images ?? []).entries()) {
+    if (posixPathFromFileUrl(image.url) == null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["images", index, "url"],
+        message: "each images url must be an absolute file:// url (https:// is not supported here)",
+      });
+    }
+  }
+});
+
+export type CloudAgentEnvironment = z.infer<typeof cloudAgentEnvironment>;
+export type CloudAgentToolArgs = z.infer<typeof cloudAgentParameters>;
 export interface CloudModelParam { id: string; values: readonly { value: string }[]; incompatibleWith?: Readonly<Record<string, readonly string[]>> }
 export interface CloudModelCatalogEntry { id: string; displayName?: string; aliases: readonly string[]; params: readonly CloudModelParam[]; incompatibilities?: readonly string[] }
 export interface CloudAgentSummary { bcId: string; name: string; status: string; isArchived: boolean; branchName: string; prUrl: string; url: string }
@@ -42,4 +100,25 @@ export async function runCloudAgentAction(ctx: CloudAgentToolContext, args: Clou
   }
 }
 export function repoShortName(repoUrl?: string): string | undefined { if (!repoUrl) return undefined; try { const last = new URL(repoUrl).pathname.split("/").filter(Boolean).at(-1); return last?.endsWith(".git") ? last.slice(0, -4) : last; } catch { return undefined; } }
-export function createCloudAgentTool(deps: CloudAgentToolDeps) { return { id: "CLOUD_AGENT", toolIdentifier: "CLOUD_AGENT", name: "CloudAgent", description: "Manage Cursor cloud agents: launch, list, inspect, watch, follow up, and manage their lifecycle.", describeActivity: (args: CloudAgentToolArgs) => { const repo = repoShortName(args.repo_url); return repo == null ? undefined : { detail: repo }; }, execute: (ctx: CloudAgentToolContext, args: CloudAgentToolArgs) => runCloudAgentAction(ctx, args, deps) }; }
+const CLOUD_AGENT_TOOL_DESCRIPTION = [
+  "Manage Cursor cloud agents that work on a GitHub repository in a remote VM or self-hosted worker and return their work as a branch or pull request.",
+  "Actions: launch, list, models, get, dump, watch, reply, rename, cancel, archive, unarchive, delete, and list_artifacts.",
+  "For launch, pass prompt and repo_url (unless a saved environment supplies its repositories). Launch returns immediately and automatically watches the run.",
+  "For reply, pass agent_id and prompt. Use watch for an existing run instead of polling get.",
+  "Only pass model or model_params when the user explicitly requests an override.",
+  "Cancel, archive, unarchive, and delete require user confirmation followed by confirm: true; delete is permanent.",
+].join("\n\n");
+
+export function createCloudAgentTool(deps: CloudAgentToolDeps) {
+  return defineCommunicateTool(deps, {
+    id: "CLOUD_AGENT",
+    name: "CloudAgent",
+    description: CLOUD_AGENT_TOOL_DESCRIPTION,
+    parameters: cloudAgentParameters,
+    describeActivity: (args: CloudAgentToolArgs) => {
+      const repo = repoShortName(args.repo_url);
+      return repo == null ? undefined : { detail: repo };
+    },
+    execute: (ctx, args, toolDeps) => runCloudAgentAction(ctx, args, toolDeps),
+  });
+}

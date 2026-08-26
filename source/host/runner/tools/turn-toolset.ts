@@ -200,6 +200,12 @@ export interface TurnTool {
   readonly id?: string;
   readonly toolIdentifier?: string;
   readonly description?: string;
+  readonly parameters: unknown;
+  readonly render: (...args: readonly unknown[]) => Promise<{
+    readonly [key: string]: unknown;
+    content: unknown;
+  }>;
+  readonly serializeError: (error: unknown) => unknown;
   readonly contextType?: {
     readonly type: "static" | "dynamic";
     readonly conciseStaticContext?: string;
@@ -799,6 +805,9 @@ export interface TurnToolsetHostFactoryProvider {
 
 function isTurnTool<T extends object>(value: T): value is T & TurnTool {
   return typeof Reflect.get(value, "name") === "string"
+    && Reflect.get(value, "parameters") != null
+    && typeof Reflect.get(value, "render") === "function"
+    && typeof Reflect.get(value, "serializeError") === "function"
     && typeof Reflect.get(value, "execute") === "function";
 }
 

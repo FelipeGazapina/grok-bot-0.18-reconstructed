@@ -98,7 +98,7 @@ export interface CommunicateToolSpec<Args, Dependencies extends object> {
   readonly name: string;
   readonly description: string;
   readonly parameters: ZodTypeAny;
-  readonly describeActivity?: (args: Args) => CommunicateActivity;
+  readonly describeActivity?: (args: Args) => CommunicateActivity | undefined;
   execute(
     context: Context,
     args: Args,
